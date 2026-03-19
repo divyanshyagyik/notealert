@@ -4,6 +4,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:get/get.dart';
 import 'package:get/get_core/src/get_main.dart';
 import '../controllers/auth_controller.dart';
+import '../services/notification_service.dart';
 
 class FirebaseApi {
   final _firebaseMessaging = FirebaseMessaging.instance;
@@ -28,13 +29,19 @@ class FirebaseApi {
       // Save this token to your backend or Firestore for each user
       await _saveTokenToFirestore(fCMToken);
 
-      // Setup foreground message handler
+      // Setup foreground message handler — show a local notification banner
       FirebaseMessaging.onMessage.listen((message) {
         print('Got a message whilst in the foreground!');
         print('Message data: ${message.data}');
 
-        if (message.notification != null) {
-          print('Message also contained a notification: ${message.notification}');
+        final notification = message.notification;
+        if (notification != null) {
+          print('Message also contained a notification: $notification');
+          // Show a visible banner while the app is open
+          NotificationService().showImmediateNotification(
+            notification.title ?? '📌 New Note Alert',
+            notification.body ?? '',
+          );
         }
       });
 

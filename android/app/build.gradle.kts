@@ -26,7 +26,7 @@ android {
         // Must match the package_name in google-services.json
         applicationId = "com.example.dear_diary"
         // Firebase Auth requires minSdk >= 21; 23 is recommended for FCM/Ads
-        minSdk = flutter.minSdkVersion
+        minSdk = flutter.minSdkVersion // Must be >= 21 for firebase_messaging and exact alarm scheduling
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName

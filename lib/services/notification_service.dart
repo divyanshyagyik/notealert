@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
 import '../models/note_entry.dart';
@@ -21,7 +22,11 @@ class NotificationService {
     // flutter_local_notifications is not supported on web
     if (kIsWeb) return;
 
+    // ── Timezone: must read device timezone BEFORE scheduling ──────────────
     tz.initializeTimeZones();
+    final String deviceTimeZone = await FlutterTimezone.getLocalTimezone();
+    tz.setLocalLocation(tz.getLocation(deviceTimeZone));
+    // ────────────────────────────────────────────────────────────────────────
 
     const androidSettings = AndroidInitializationSettings(
       '@mipmap/ic_launcher',
@@ -50,12 +55,19 @@ class NotificationService {
         >()
         ?.createNotificationChannel(channel);
 
-    // Request Android 13+ permission
+    // Request Android 13+ notification permission
     await _plugin
         .resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin
         >()
         ?.requestNotificationsPermission();
+
+    // Request exact-alarm permission on Android 12+ (shows system dialog)
+    await _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >()
+        ?.requestExactAlarmsPermission();
   }
 
   void _onNotificationTap(NotificationResponse response) {
@@ -67,36 +79,50 @@ class NotificationService {
   Future<void> scheduleNoteReminder(NoteEntry note) async {
     if (kIsWeb) return; // Not supported on web
     if (note.reminderTime == null || note.id == null) return;
-    final scheduledDate = tz.TZDateTime.from(note.reminderTime!, tz.local);
-    if (scheduledDate.isBefore(tz.TZDateTime.now(tz.local))) return;
 
-    final urgencyEmoji = note.urgency.emoji;
-    final categoryEmoji = note.category.emoji;
+    try {
+      final scheduledDate = tz.TZDateTime.from(note.reminderTime!, tz.local);
+      if (scheduledDate.isBefore(tz.TZDateTime.now(tz.local))) {
+        debugPrint(
+          '[NotificationService] Skipped past reminder for note ${note.id} '
+          '(${note.reminderTime} is before now)',
+        );
+        return;
+      }
 
-    await _plugin.zonedSchedule(
-      _noteIdToInt(note.id!),
-      '$urgencyEmoji ${note.title}',
-      '$categoryEmoji ${note.content.length > 80 ? note.content.substring(0, 80) + '…' : note.content}',
-      scheduledDate,
-      NotificationDetails(
-        android: AndroidNotificationDetails(
-          _channelId,
-          _channelName,
-          channelDescription: _channelDesc,
-          importance: Importance.high,
-          priority: Priority.high,
-          actions: [
-            const AndroidNotificationAction('done', '✅ Done'),
-            const AndroidNotificationAction('snooze', '⏰ Snooze 1h'),
-          ],
+      final urgencyEmoji = note.urgency.emoji;
+      final categoryEmoji = note.category.emoji;
+
+      await _plugin.zonedSchedule(
+        _noteIdToInt(note.id!),
+        '$urgencyEmoji ${note.title}',
+        '$categoryEmoji ${note.content.length > 80 ? note.content.substring(0, 80) + '…' : note.content}',
+        scheduledDate,
+        NotificationDetails(
+          android: AndroidNotificationDetails(
+            _channelId,
+            _channelName,
+            channelDescription: _channelDesc,
+            importance: Importance.high,
+            priority: Priority.high,
+            actions: [
+              const AndroidNotificationAction('done', '✅ Done'),
+              const AndroidNotificationAction('snooze', '⏰ Snooze 1h'),
+            ],
+          ),
+          iOS: const DarwinNotificationDetails(categoryIdentifier: 'NOTE_ALERT'),
         ),
-        iOS: const DarwinNotificationDetails(categoryIdentifier: 'NOTE_ALERT'),
-      ),
-      payload: note.id,
-      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-      uiLocalNotificationDateInterpretation:
-          UILocalNotificationDateInterpretation.absoluteTime,
-    );
+        payload: note.id,
+        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        uiLocalNotificationDateInterpretation:
+            UILocalNotificationDateInterpretation.absoluteTime,
+      );
+      debugPrint(
+        '[NotificationService] Scheduled reminder for note ${note.id} at $scheduledDate',
+      );
+    } catch (e, stack) {
+      debugPrint('[NotificationService] ERROR scheduling reminder: $e\n$stack');
+    }
   }
 
   Future<void> cancelNotification(String noteId) async {
@@ -142,3 +168,4 @@ class NotificationService {
     return noteId.hashCode.abs() % 100000;
   }
 }
+
